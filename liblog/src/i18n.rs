@@ -41,11 +41,7 @@ pub static LANGUAGE_LOADER: LazyLock<FluentLanguageLoader> = LazyLock::new(|| {
 /// Request a localized string by ID from the i18n/ directory.
 #[macro_export]
 macro_rules! fl {
-    ($message_id:literal) => {{
-        $crate::i18n::LANGUAGE_LOADER.get($message_id)
-    }};
+    ($message_id:literal) => {{ $crate::i18n::LANGUAGE_LOADER.get($message_id) }};
 
-    ($message_id:literal, $($args:expr),*) => {{
-        $crate::i18n::LANGUAGE_LOADER.get($message_id)
-    }};
+    ($message_id:literal, $($args:expr),*) => {{ $crate::i18n::LANGUAGE_LOADER.get($message_id) }};
 }
