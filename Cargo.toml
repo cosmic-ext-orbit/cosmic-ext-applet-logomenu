@@ -3,14 +3,14 @@ resolver = "2"
 members = ["applet", "liblog", "settings"]
 
 [workspace.package]
-version = "0.10.0"
+version = "0.10.1"
 edition = "2024"
 license = "GPL-3.0"
 repository = "https://github.com/cappsyco/cosmic-ext-applet-logomenu"
 
 [workspace.dependencies]
-cosmic-config = { git = "https://github.com/pop-os/libcosmic", rev = "b126d48f19c658ee51058606ef1d65f783c9e74d" }
-libcosmic = { git = "https://github.com/pop-os/libcosmic", rev = "b126d48f19c658ee51058606ef1d65f783c9e74d" }
+cosmic-config = { git = "https://github.com/pop-os/libcosmic" }
+libcosmic = { git = "https://github.com/pop-os/libcosmic" }
 i18n-embed = "0.16.0"
 liblog = { path = "liblog" }
 serde = { version = "1.0.230", features = ["derive"] }

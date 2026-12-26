@@ -22,7 +22,7 @@ from typing import (
     Tuple,
     TypedDict,
 )
-from urllib.parse import ParseResult, parse_qs, urlparse
+from urllib.parse import ParseResult, parse_qs, urlencode, urlparse
 
 import aiohttp
 import toml
@@ -337,24 +337,40 @@ async def get_git_package_sources(
         if commit not in git_repo["commits"]:
             git_repo["commits"][commit] = await get_git_repo_packages(repo_url, commit)
 
-    cargo_vendored_entry: _VendorEntryType = {
-        repo_url: {
-            "git": repo_url,
-            "replace-with": VENDORED_SOURCES,
-        }
-    }
     rev = parse_qs(urlparse(source).query).get("rev")
     tag = parse_qs(urlparse(source).query).get("tag")
     branch = parse_qs(urlparse(source).query).get("branch")
+    cargo_vendored_source = repo_url
+    cargo_vendored_entry: _VendorEntryType = {}
     if rev:
         assert len(rev) == 1
-        cargo_vendored_entry[repo_url]["rev"] = rev[0]
+        cargo_vendored_source = f"{repo_url}?{urlencode({'rev': rev[0]})}"
+        cargo_vendored_entry[cargo_vendored_source] = {
+            "git": repo_url,
+            "replace-with": VENDORED_SOURCES,
+            "rev": rev[0],
+        }
     elif tag:
         assert len(tag) == 1
-        cargo_vendored_entry[repo_url]["tag"] = tag[0]
+        cargo_vendored_source = f"{repo_url}?{urlencode({'tag': tag[0]})}"
+        cargo_vendored_entry[cargo_vendored_source] = {
+            "git": repo_url,
+            "replace-with": VENDORED_SOURCES,
+            "tag": tag[0],
+        }
     elif branch:
         assert len(branch) == 1
-        cargo_vendored_entry[repo_url]["branch"] = branch[0]
+        cargo_vendored_source = f"{repo_url}?{urlencode({'branch': branch[0]})}"
+        cargo_vendored_entry[cargo_vendored_source] = {
+            "git": repo_url,
+            "replace-with": VENDORED_SOURCES,
+            "branch": branch[0],
+        }
+    else:
+        cargo_vendored_entry[cargo_vendored_source] = {
+            "git": repo_url,
+            "replace-with": VENDORED_SOURCES,
+        }
 
     logging.info("Adding package %s from %s", name, repo_url)
     git_pkg = git_repo["commits"][commit][name]
@@ -448,7 +464,8 @@ async def generate_sources(
         else:
             pkg_sources, cargo_vendored_entry = pkg
         package_sources.extend(pkg_sources)
-        cargo_vendored_sources.update(cargo_vendored_entry)
+        for source_name, source_config in cargo_vendored_entry.items():
+            cargo_vendored_sources.setdefault(source_name, {}).update(source_config)
 
     logging.debug(
         "Adding collected git repos:\n%s", json.dumps(list(git_repos), indent=4)
