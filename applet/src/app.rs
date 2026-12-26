@@ -8,7 +8,7 @@ use cosmic::cosmic_config::{Config, CosmicConfigEntry};
 use cosmic::cosmic_theme::Spacing;
 use cosmic::cosmic_theme::palette::WithAlpha;
 use cosmic::iced::keyboard::{self, Key};
-use cosmic::iced::window::Id;
+use cosmic::iced::window::{self, Id};
 use cosmic::iced::{Alignment, Length, Limits, Subscription};
 use cosmic::iced::{Event, event::Status};
 use cosmic::theme;
@@ -18,6 +18,7 @@ use liblog::{IMAGES, LogoMenuConfig, MenuItem, MenuItemType};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
+use std::time::Duration;
 
 const ID: &str = "dev.cappsy.CosmicExtAppletLogoMenu";
 
@@ -27,6 +28,9 @@ pub struct LogoMenu {
     config: LogoMenuConfig,
     is_flatpak: bool,
     osd_cmd: String,
+    in_panel: bool,
+    main_focused: bool,
+    pending_focus_check: Option<Id>,
 }
 
 #[derive(Debug, Clone)]
@@ -36,6 +40,10 @@ pub enum Message {
     Run(String),
     Action(power::PowerAction),
     MenuKey(Id, char),
+    WindowFocusChanged(Id, bool),
+    PopupFocused,
+    PopupUnfocused(Id),
+    CheckPopupFocus,
     Zbus(Result<(), zbus::Error>),
     ConfigUpdate(LogoMenuConfig),
 }
@@ -79,6 +87,9 @@ impl Application for LogoMenu {
             config,
             is_flatpak,
             osd_cmd,
+            in_panel: is_panel(),
+            main_focused: false,
+            pending_focus_check: None,
         };
         (app, Task::none())
     }
@@ -168,10 +179,14 @@ impl Application for LogoMenu {
             self.core
                 .watch_config(ID)
                 .map(|res| Message::ConfigUpdate(res.config)),
+            cosmic::iced::event::listen_with(applet_event),
         ];
 
-        if self.popup.is_some() {
-            subscriptions.push(cosmic::iced::event::listen_with(menu_key_event));
+        if self.pending_focus_check.is_some() {
+            subscriptions.push(
+                cosmic::iced::time::every(Duration::from_millis(10))
+                    .map(|_| Message::CheckPopupFocus),
+            );
         }
 
         Subscription::batch(subscriptions)
@@ -200,6 +215,12 @@ impl Application for LogoMenu {
                                 .min_width(300.0)
                                 .min_height(200.0)
                                 .max_height(1080.0);
+                            if app.in_panel {
+                                // cosmic-panel clears keyboard focus from applet popups when
+                                // the popup grabs input. Without a grab, cosmic-panel keeps
+                                // the popup focused, so keybind events reach it immediately.
+                                popup_settings.grab = false;
+                            }
                             popup_settings
                         },
                         None,
@@ -249,6 +270,31 @@ impl Application for LogoMenu {
 
                 if let Some(message) = activation {
                     return self.update(message);
+                }
+            }
+            Message::WindowFocusChanged(window, focused) => {
+                if self.core.main_window_id() == Some(window) {
+                    self.main_focused = focused;
+                }
+            }
+            Message::PopupFocused => {
+                self.main_focused = false;
+                self.pending_focus_check = None;
+            }
+            Message::PopupUnfocused(window) => {
+                if self.in_panel && self.popup == Some(window) {
+                    // Wait briefly so focus events delivered alongside the popup unfocus
+                    // can be processed before deciding whether to close the popup.
+                    self.pending_focus_check = Some(window);
+                }
+            }
+            Message::CheckPopupFocus => {
+                if let Some(window) = self.pending_focus_check.take()
+                    && self.in_panel
+                    && self.popup == Some(window)
+                    && !self.main_focused
+                {
+                    return close_popup(self.popup.take());
                 }
             }
             Message::PopupClosed(id) => {
@@ -315,8 +361,24 @@ fn activation_message(item: &MenuItem) -> Option<Message> {
     }
 }
 
-fn menu_key_event(event: Event, status: Status, window: Id) -> Option<Message> {
+fn applet_event(event: Event, status: Status, window: Id) -> Option<Message> {
     match event {
+        Event::Window(window::Event::Focused) => Some(Message::WindowFocusChanged(window, true)),
+        Event::Window(window::Event::Unfocused) => Some(Message::WindowFocusChanged(window, false)),
+        Event::PlatformSpecific(cosmic::iced::event::PlatformSpecific::Wayland(
+            cosmic::iced::event::wayland::Event::Popup(
+                cosmic::iced::event::wayland::PopupEvent::Focused,
+                _,
+                _,
+            ),
+        )) => Some(Message::PopupFocused),
+        Event::PlatformSpecific(cosmic::iced::event::PlatformSpecific::Wayland(
+            cosmic::iced::event::wayland::Event::Popup(
+                cosmic::iced::event::wayland::PopupEvent::Unfocused,
+                _,
+                _,
+            ),
+        )) => Some(Message::PopupUnfocused(window)),
         Event::Keyboard(keyboard::Event::KeyPressed {
             key: Key::Character(text),
             modifiers,
@@ -372,4 +434,8 @@ fn is_flatpak() -> bool {
 
 fn is_nixos() -> bool {
     fs::exists("/run/host/etc/NIXOS").unwrap_or(false)
+}
+
+fn is_panel() -> bool {
+    std::env::var_os("COSMIC_PANEL_NAME").is_some()
 }
